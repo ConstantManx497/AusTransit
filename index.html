@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang='en'>
+    <head>
+        <meta charset='UTF-8'>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>AusTransit</title>
+    </head>
+    <body>
+        <h1>AusTransit</h1>
+        <h2>Check Bus Times</h2>
+
+        <input
+            type="text"
+            id="stopInput"
+            placeholder="Enter the name of the stop"
+            >
+        
+            <button onclick="searchStop()">Search</button>
+            <script>
+                let stops = [];
+                let selectedStopId = null;
+
+                async function loadStops() {
+                    const response = await fetch("stops.txt");
+                    const data = await response.text();
+
+                    const lines = data.split("\n");
+                    const headers = lines[0].split(",");
+
+                    const nameIndex = headers.indexOf("stop_name");
+                    const idIndex = headers.indexOf("stop_id")
+
+                    stops = lines.slice(1).map(line => {
+
+                      const columns = line.split(",");
+
+                       return {
+                          id: columns[idIndex]?.trim(),
+                          name: columns[nameIndex]?.trim()
+                        };
+                    }).filter(stop => stop.id && stop.name);
+
+                    console.log("First loaded stop:", stops[0]);
+                    console.log("First stop ID:", stops[0]?.id);
+                    console.log("ID column index:", idIndex);
+                }
+
+                function searchStop() {
+                    const search = document.getElementById("stopInput").value.toLowerCase();
+
+                    const results = stops.filter(stop =>
+                        stop.name.toLowerCase().includes(search)
+                    );
+
+                    const resultDiv = document.getElementById("result");
+                    resultDiv.innerHTML = "";
+
+                    if (results.length === 0) {
+                        resultDiv.textContent = "No stops found.";
+                        return;
+                    }
+
+                    results.forEach(stop => {
+                        const button = document.createElement("button");
+
+                        button.textContent = stop.name.toLowerCase().split(/([ /()-])/).map(word => {
+                            const lower = word.toLowerCase();
+
+                            if (lower === "nb" || lower === "sb") {
+                            return lower.toUpperCase();
+                            }
+
+                        return lower.charAt(0).toUpperCase() + lower.slice(1);
+                        }).join("");
+
+                        button.addEventListener("click", () => {
+                            selectedStopId = stop.id;
+                            console.log("Clicked stop ID", stop.id)
+                            resultDiv.textContent = "Selected stop: " + stop.name + " (ID: " + stop.id + ")";
+                            loadArrivals(stop.id);
+                        });
+
+                        resultDiv.appendChild(button);
+                    });
+                }
+                loadStops();
+
+                async function loadArrivals(stopId) {
+                    try {
+                        const response = await fetch("/arrivals/" + stopId);
+
+                        if (!response.ok) {
+                            throw new Error("HTTP error: " + response.status);
+                        }
+
+                        const arrivals = await response.json();
+
+                        const arrivalDiv = document.getElementById("arrivals");
+                        arrivalDiv.innerHTML = "";
+
+                        if (arrivals.length === 0) {
+                            arrivalDiv.textContent = "No upcoming arrivals found.";
+                            return;
+                        }
+
+                        arrivals.forEach(arrival => {
+                            const p = document.createElement("p");
+                            const minutesLeft = Math.floor((arrival.arrivalTimestamp * 1000 - Date.now()) / 60000);
+
+                            let displayTime;
+
+                            if (minutesLeft < 1) {
+                                displayTime = "Arriving now";
+                            } else if (minutesLeft < 60) {
+                                displayTime = minutesLeft + " min";
+                            } else {
+                                displayTime = arrival.arrivalTime;
+                            }
+
+                            p.textContent = arrival.headsign + " — " + displayTime;
+                            arrivalDiv.appendChild(p);
+                        });
+                    }
+                    catch(error) {
+                    console.error("Could not load arrivals:", error);
+                }
+            }
+            setInterval(() => {
+                if (selectedStopId !== null) {
+                    loadArrivals(selectedStopId);
+                }
+            }, 30000);
+            </script>
+            <div id="result"></div>
+            <div id="arrivals"></div>
+    </body>
+</html>
