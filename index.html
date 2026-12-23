@@ -18,6 +18,7 @@
             <button onclick="searchStop()">Search</button>
             <script>
                 let stops = [];
+                let routes = {};
                 let selectedStopId = null;
 
                 async function loadStops() {
@@ -43,6 +44,35 @@
                     console.log("First loaded stop:", stops[0]);
                     console.log("First stop ID:", stops[0]?.id);
                     console.log("ID column index:", idIndex);
+                }
+
+                async function loadRoutes() {
+                    const response = await fetch("routes.txt");
+                    const data = await response.text();
+
+                    const lines = data.split("\n");
+                    const headers = lines[0].split(",");
+
+                    const idIndex = headers.indexOf("route_id");
+                    const nameIndex = headers.indexOf("route_short_name");
+                    const colorIndex = headers.indexOf("route_color");
+                    const textColorIndex = headers.indexOf("route_text_color");
+
+                    lines.slice(1).forEach(line => {
+                        const columns = line.split(",");
+
+                        const id = columns[idIndex]?.trim();
+
+                        if (!id) return;
+
+                        routes[id] = {
+                            name: columns[nameIndex]?.trim(),
+                            color: "#" + columns[colorIndex]?.trim(),
+                            textColor: "#" + columns[textColorIndex]?.trim()
+                        };
+                    });
+
+                    console.log("Loaded routes:", routes);
                 }
 
                 function searchStop() {
@@ -84,6 +114,7 @@
                     });
                 }
                 loadStops();
+                loadRoutes();
 
                 async function loadArrivals(stopId) {
                     try {
@@ -117,7 +148,27 @@
                                 displayTime = arrival.arrivalTime;
                             }
 
-                            p.textContent = arrival.headsign + " — " + displayTime;
+                            const parts = arrival.headsign.split(" ");
+                            const routeNumber = parts[0];
+                            const destination = parts.slice(1).join(" ");
+
+                            const route = Object.values(routes).find(r => r.name === routeNumber);
+
+                            if (route) {
+                                const badge = document.createElement("span");
+                                badge.textContent = routeNumber;
+                                badge.style.backgroundColor = route.color;
+                                badge.style.color = route.textColor;
+                                badge.style.padding = "3px 7px";
+                                badge.style.borderRadius = "5px";
+                                badge.style.fontWeight = "bold";
+
+                                p.appendChild(badge);
+                            } else {
+                                p.textContent = routeNumber;
+                            }
+
+                            p.appendChild(document.createTextNode(" " + destination + " — " + displayTime));
                             arrivalDiv.appendChild(p);
                         });
                     }
