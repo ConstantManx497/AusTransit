@@ -4,22 +4,48 @@
         <meta charset='UTF-8'>
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>AusTransit</title>
+        <link
+            rel="stylesheet"
+            href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        />
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     </head>
     <body>
         <h1>AusTransit</h1>
         <h2>Check Bus Times</h2>
+        <div id="map" style="height: 500px; width: 100%;"></div>
 
-        <input
-            type="text"
-            id="stopInput"
-            placeholder="Enter the name of the stop"
-            >
+        <input type="text" id="stopInput" placeholder="Enter the name of the stop">
         
             <button onclick="searchStop()">Search</button>
             <script>
                 let stops = [];
                 let routes = {};
                 let selectedStopId = null;
+                const map = L.map("map").setView([30.2672, -97.7431], 12);
+
+                L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+                    attribution: "&copy; OpenStreetMap contributors"
+                }).addTo(map);
+
+                let stopMarkers = {};
+                map.on("zoomend", renderStopMarkers);
+                
+                function capitalized(text) {
+                    return text.toLowerCase()
+                        .split(/([ /()-])/)
+                        .map(word => {
+                            const lower = word.toLowerCase();
+
+                            if (["nb", "sb", "eb", "wb", "kb", "cb", "ut", "ne", "nw", "se", "sw", "abia"].includes(lower)) {
+                                return lower.toUpperCase();
+                            }
+
+                            return lower.charAt(0).toUpperCase() + lower.slice(1);
+                        })
+                        .join("");
+                }
 
                 async function loadStops() {
                     const response = await fetch("stops.txt");
@@ -29,7 +55,9 @@
                     const headers = lines[0].split(",");
 
                     const nameIndex = headers.indexOf("stop_name");
-                    const idIndex = headers.indexOf("stop_id")
+                    const idIndex = headers.indexOf("stop_id");
+                    const latIndex = headers.indexOf("stop_lat");
+                    const lonIndex = headers.indexOf("stop_lon");
 
                     stops = lines.slice(1).map(line => {
 
@@ -37,13 +65,74 @@
 
                        return {
                           id: columns[idIndex]?.trim(),
-                          name: columns[nameIndex]?.trim()
+                          name: columns[nameIndex]?.trim(),
+                          lat: Number(columns[latIndex]),
+                          lon: Number(columns[lonIndex])
                         };
                     }).filter(stop => stop.id && stop.name);
 
+                    stops.forEach(stop => {
+                        if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lon)) return;
+
+                        const marker = L.marker([stop.lat, stop.lon]).addTo(map);
+
+                        marker.bindPopup(stop.name);
+
+                        stopMarkers[stop.id] = marker;
+                    });
                     console.log("First loaded stop:", stops[0]);
                     console.log("First stop ID:", stops[0]?.id);
                     console.log("ID column index:", idIndex);
+
+                    renderStopMarkers();
+                    console.log("Stop count:", stops.length);
+                    console.log("First stop:", stops[0]);
+                    console.log("Map zoom:", map.getZoom());
+                }
+
+                function renderStopMarkers() {
+                    Object.values(stopMarkers).forEach(marker => map.removeLayer(marker));
+                    stopMarkers = {};
+
+                    const zoom = map.getZoom();
+
+                    if (zoom < 14) return;
+
+                    stops.forEach(stop => {
+                        if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lon)) return;
+
+                        const isSelected = stop.id === selectedStopId;
+                        let marker;
+
+                        if (isSelected) {
+                            marker = L.marker([stop.lat, stop.lon], {
+                                icon: L.divIcon({
+                                    className: "",
+                                    html: `<svg width="24" height="32" viewBox="0 0 24 32">
+                                        <path d="M12 0C5.4 0 0 5.4 0 12c0 8 12 20 12 20s12-12 12-20C24 5.4 18.6 0 12 0Z" fill="red"/>
+                                        <circle cx="12" cy="12" r="4" fill="white"/>
+                                    </svg>`,
+                                    iconSize: [24, 32],
+                                    iconAnchor: [12, 32]
+                                })
+                            });
+                        } else if (zoom < 16 || selectedStopId) {
+                            marker = L.circleMarker([stop.lat, stop.lon], {
+                                radius: 2,
+                                color: "#2563eb",
+                                fillColor: "#2563eb",
+                                fillOpacity: 0.9,
+                                weight: 0
+                            });
+                        } else {
+                            marker = L.marker([stop.lat, stop.lon]);
+                        }
+
+                        marker.bindPopup(stop.name);
+                        marker.addTo(map);
+
+                        stopMarkers[stop.id] = marker;
+                    });
                 }
 
                 async function loadRoutes() {
@@ -93,20 +182,24 @@
                     results.forEach(stop => {
                         const button = document.createElement("button");
 
-                        button.textContent = stop.name.toLowerCase().split(/([ /()-])/).map(word => {
-                            const lower = word.toLowerCase();
-
-                            if (lower === "nb" || lower === "sb") {
-                            return lower.toUpperCase();
-                            }
-
-                        return lower.charAt(0).toUpperCase() + lower.slice(1);
-                        }).join("");
+                        button.textContent = capitalized(stop.name)
 
                         button.addEventListener("click", () => {
                             selectedStopId = stop.id;
-                            console.log("Clicked stop ID", stop.id)
-                            resultDiv.textContent = "Selected stop: " + stop.name + " (ID: " + stop.id + ")";
+
+                            renderStopMarkers();
+
+                            map.setView([stop.lat, stop.lon], Math.max(map.getZoom(), 16));
+
+                            const marker = stopMarkers[stop.id];
+                            if (marker) marker.openPopup();
+
+                            console.log("Clicked stop ID", stop.id);
+
+                            const formattedStopName = capitalized(stop.name)
+
+                            resultDiv.textContent = "Selected stop: " + formattedStopName + " (ID: " + stop.id + ")";
+
                             loadArrivals(stop.id);
                         });
 
@@ -136,6 +229,13 @@
 
                         arrivals.forEach(arrival => {
                             const p = document.createElement("p");
+                            p.style.cursor = "pointer";
+                            p.title = "Click to view other stops on this trip";
+
+                            p.addEventListener("click", () => {
+                                showTripDetails();
+                                loadTripStops(arrival.tripId, arrival.headsign);
+                            });
                             const minutesLeft = Math.floor((arrival.arrivalTimestamp * 1000 - Date.now()) / 60000);
 
                             let displayTime;
@@ -168,14 +268,276 @@
                                 p.textContent = routeNumber;
                             }
 
-                            p.appendChild(document.createTextNode(" " + destination + " — " + displayTime));
+                            p.appendChild(document.createTextNode(" " + capitalized(destination) + " — " + displayTime));
+
+                            if (arrival.delayMinutes !== null) {
+                                let punctuality;
+
+                                if (arrival.delayMinutes > 1) {
+                                    punctuality = `${arrival.delayMinutes} mins late`;
+                                } else if (arrival.delayMinutes < -1) {
+                                    punctuality = `${Math.abs(arrival.delayMinutes)} mins early`;
+                                } else {
+                                    punctuality = "On time";
+                                }
+
+                                p.appendChild(document.createTextNode(` (${punctuality})`));
+                            }
                             arrivalDiv.appendChild(p);
                         });
                     }
                     catch(error) {
                     console.error("Could not load arrivals:", error);
+                    }
                 }
-            }
+                function showTripDetails() {
+                    document.getElementById("result").hidden = true;
+                    document.getElementById("arrivals").hidden = true;
+                    document.getElementById("tripDetails").hidden = false;
+                }
+
+                function showArrivals() {
+                    document.getElementById("result").hidden = false;
+                    document.getElementById("arrivals").hidden = false;
+                    document.getElementById("tripDetails").hidden = true;
+                }
+                async function loadTripStops(tripId, headsign) {
+                    document.getElementById("tripHeading").textContent = headsign;
+                    const response = await fetch(
+                        `/trip-stops/${encodeURIComponent(tripId)}`
+                    );
+
+                    const stops = await response.json();
+                    console.log("Stops received:", stops);
+
+                    const tripTimeline = document.getElementById("tripTimeline");
+                    tripTimeline.replaceChildren();
+
+                    const currentIndex = stops.findIndex(
+                        stop => stop.stopId === selectedStopId
+                    );
+
+                    const heading = document.getElementById("tripHeading");
+                    heading.replaceChildren();
+
+                    const parts = headsign.split(" ");
+                    const routeNumber = parts[0];
+                    const destination = parts.slice(1).join(" ");
+
+                    const route = Object.values(routes).find(
+                        r => r.name === routeNumber
+                    );
+
+                    if (route) {
+                        const badge = document.createElement("span");
+                        badge.textContent = routeNumber;
+                        badge.style.backgroundColor = route.color;
+                        badge.style.color = route.textColor;
+                        badge.style.padding = "3px 7px";
+                        badge.style.borderRadius = "5px";
+                        badge.style.fontWeight = "bold";
+                        heading.appendChild(badge);
+                    }
+
+                    heading.appendChild(
+                        document.createTextNode(" " + destination)
+                    );
+
+                    const routeColor = route?.color || "#777777";
+
+                    const previousStops = currentIndex >= 0
+                        ? stops.slice(0, currentIndex)
+                        : [];
+
+                    if (previousStops.length > 0) {
+                        const details = document.createElement("details");
+
+                        const summary = document.createElement("summary");
+                        summary.textContent = `${previousStops.length} previous stops`;
+                        summary.style.cursor = "pointer";
+                        summary.style.marginBottom = "10px";
+
+                        details.appendChild(summary);
+
+                        const previousTimeline = document.createElement("div");
+                        previousTimeline.style.marginLeft = "0px";
+
+                        previousStops.forEach((stop, index) => {
+                            const row = document.createElement("div");
+                            row.style.display = "flex";
+                            row.style.alignItems = "center";
+                            row.style.gap = "12px";
+                            row.style.minHeight = "40px";
+
+                            const marker = document.createElement("div");
+                            marker.style.width = "24px";
+                            marker.style.flexShrink = "0";
+                            marker.style.position = "relative";
+                            marker.style.alignSelf = "stretch";
+
+                            const line = document.createElement("div");
+                            line.style.position = "absolute";
+                            line.style.left = "50%";
+                            line.style.top = index === 0 ? "50%" : "0";
+                            line.style.bottom = index === previousStops.length - 1 ? "-55px" : "0";
+                            line.style.width = "5px";
+                            line.style.transform = "translateX(-50%)";
+                            line.style.backgroundColor = "#999999";
+
+                            marker.style.position = "relative";
+                            marker.appendChild(line);
+
+                            const dot = document.createElement("div");
+                            dot.style.position = "absolute";
+                            dot.style.left = "50%";
+                            dot.style.top = "50%";
+                            dot.style.transform = "translate(-50%, -50%)";
+                            dot.style.width = "12px";
+                            dot.style.height = "12px";
+                            dot.style.borderRadius = "50%";
+                            dot.style.backgroundColor = "#999999";
+
+                            marker.appendChild(dot);
+
+                            const name = document.createElement("span");
+                            name.textContent = capitalized(stop.stopName);
+                            name.style.color = "#888888";
+
+                            row.appendChild(marker);
+                            row.appendChild(name);
+                            previousTimeline.appendChild(row);
+                        });
+
+                        details.appendChild(previousTimeline);
+
+                        tripTimeline.appendChild(details);
+                    }
+
+                    const visibleStops = currentIndex >= 0
+                        ? stops.slice(currentIndex)
+                        : stops;
+
+                    visibleStops.forEach((stop, visibleIndex) => {
+                        const index = visibleIndex + (currentIndex >= 0 ? currentIndex : 0);
+                        const row = document.createElement("div");
+                        row.style.display = "flex";
+                        row.style.gap = "12px";
+                        row.style.minHeight = "55px";
+                        row.style.alignItems = "stretch";
+
+                        // Timeline marker column
+                        const markerColumn = document.createElement("div");
+                        markerColumn.style.width = "24px";
+                        markerColumn.style.flexShrink = "0";
+                        markerColumn.style.position = "relative";
+
+                        // Line above the circle
+                        if (index > 0) {
+                            const topLine = document.createElement("div");
+                            topLine.style.position = "absolute";
+                            topLine.style.left = "50%";
+                            topLine.style.top = "0";
+                            topLine.style.bottom = "calc(100% - 18px)";
+                            topLine.style.width = "5px";
+                            topLine.style.transform = "translateX(-50%)";
+                            topLine.style.backgroundColor =
+                                index <= currentIndex ? "#999999" : routeColor;
+
+                            markerColumn.appendChild(topLine);
+                        }
+
+                        // Line below the circle
+                        if (index < stops.length - 1) {
+                            const bottomLine = document.createElement("div");
+                            bottomLine.style.position = "absolute";
+                            bottomLine.style.left = "50%";
+                            bottomLine.style.top = "18px";
+                            bottomLine.style.bottom = "0";
+                            bottomLine.style.width = "5px";
+                            bottomLine.style.transform = "translateX(-50%)";
+                            bottomLine.style.backgroundColor =
+                                index < currentIndex ? "#999999" : routeColor;
+
+                            markerColumn.appendChild(bottomLine);
+                        }
+
+                        // Stop circle
+                        const circle = document.createElement("div");
+                        const isSelected = index === currentIndex;
+
+                        circle.style.position = "absolute";
+                        circle.style.left = "50%";
+                        circle.style.top = "18px";
+                        circle.style.transform = "translate(-50%, -50%)";
+                        circle.style.width = isSelected ? "16px" : "14px";
+                        circle.style.height = isSelected ? "16px" : "14px";
+                        circle.style.borderRadius = "50%";
+                        circle.style.backgroundColor =
+                            index < currentIndex ? "#999999" : routeColor;
+
+                        if (isSelected) {
+                            circle.style.border = "3px solid white";
+                            circle.style.outline = "2px solid " + routeColor;
+                        }
+
+                        markerColumn.appendChild(circle);
+                        row.appendChild(markerColumn);
+
+                        // Stop information
+                        const info = document.createElement("div");
+
+                        const name = document.createElement("div");
+                        name.textContent = capitalized(stop.stopName)
+
+                        name.style.fontWeight = isSelected ? "bold" : "normal";
+
+                        const time = document.createElement("div");
+
+                        time.textContent = stop.predictedArrivalTime || (() => {
+                            const [hours, minutes] = stop.arrivalTime.split(":").map(Number);
+                            const scheduledDate = new Date();
+                            scheduledDate.setHours(0, 0, 0, 0);
+                            scheduledDate.setMinutes(hours * 60 + minutes);
+
+                            return scheduledDate.toLocaleTimeString("en-US", {
+                                hour: "numeric",
+                                minute: "2-digit"
+                            });
+                        })();
+
+                        time.style.color = "#777777";
+
+                        if (stop.predictedArrivalTime && stop.delayMinutes !== null) {
+                            const punctuality = document.createElement("small");
+
+                            if (stop.delayMinutes > 1) {
+                                punctuality.textContent = `${stop.delayMinutes} mins late`;
+                            } else if (stop.delayMinutes < -1) {
+                                punctuality.textContent = `${Math.abs(stop.delayMinutes)} mins early`;
+                            } else {
+                                punctuality.textContent = "On time";
+                            }
+
+                            punctuality.style.display = "block";
+                            punctuality.style.color = "#777777";
+
+                            info.appendChild(punctuality);
+                        }
+
+                        info.appendChild(name);
+                        info.appendChild(time);
+
+                        if (isSelected) {
+                            const label = document.createElement("small");
+                            label.textContent = "Selected stop";
+                            label.style.color = routeColor;
+                            info.appendChild(label);
+                        }
+
+                        row.appendChild(info);
+                        tripTimeline.appendChild(row);
+                    });
+                }
             setInterval(() => {
                 if (selectedStopId !== null) {
                     loadArrivals(selectedStopId);
@@ -184,5 +546,10 @@
             </script>
             <div id="result"></div>
             <div id="arrivals"></div>
+            <div id="tripDetails" hidden>
+                <button onclick="showArrivals()">← Back to arrivals</button>
+                <h2 id="tripHeading">Trip details</h2>
+                <div id="tripTimeline"></div>
+            </div>
     </body>
 </html>
