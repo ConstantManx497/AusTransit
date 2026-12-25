@@ -1,555 +1,2329 @@
 <!DOCTYPE html>
-<html lang='en'>
-    <head>
-        <meta charset='UTF-8'>
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>AusTransit</title>
-        <link
-            rel="stylesheet"
-            href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        />
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AusTransit</title>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    </head>
-    <body>
-        <h1>AusTransit</h1>
-        <h2>Check Bus Times</h2>
-        <div id="map" style="height: 500px; width: 100%;"></div>
+    <link
+        rel="stylesheet"
+        href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    >
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-        <input type="text" id="stopInput" placeholder="Enter the name of the stop">
-        
-            <button onclick="searchStop()">Search</button>
-            <script>
-                let stops = [];
-                let routes = {};
-                let selectedStopId = null;
-                const map = L.map("map").setView([30.2672, -97.7431], 12);
+    <style>
+        html, body {
+            margin: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
 
-                L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-                    attribution: "&copy; OpenStreetMap contributors"
-                }).addTo(map);
+        #map {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 0;
+        }
 
-                let stopMarkers = {};
-                map.on("zoomend", renderStopMarkers);
-                
-                function capitalized(text) {
-                    return text.toLowerCase()
-                        .split(/([ /()-])/)
-                        .map(word => {
-                            const lower = word.toLowerCase();
+        h1, h2 {
+            position: relative;
+            z-index: 1;
+            text-align: center;
+            margin: 12px 0;
+        }
 
-                            if (["nb", "sb", "eb", "wb", "kb", "cb", "ut", "ne", "nw", "se", "sw", "abia"].includes(lower)) {
-                                return lower.toUpperCase();
-                            }
+        #bottomPanel {
+            position: fixed;
+            bottom: 12px;
+            left: 4%;
+            width: 92%;
+            max-height: 45vh;
+            box-sizing: border-box;
+            padding: 16px;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 24px;
+            box-shadow: 0 3px 15px rgba(0, 0, 0, 0.2);
+            z-index: 2;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            overflow-y: auto;
+        }
 
-                            return lower.charAt(0).toUpperCase() + lower.slice(1);
+        #searchForm {
+            display: flex;
+            align-items: stretch;
+            gap: 8px;
+        }
+
+        #stopInput {
+            flex: 1;
+            min-width: 0;
+            box-sizing: border-box;
+            padding: 12px;
+            border: 1px solid #ccc;
+            border-radius: 12px;
+            font-size: 16px;
+        }
+
+        #searchModeButton {
+            flex-shrink: 0;
+            width: 48px;
+            border: none;
+            border-radius: 12px;
+            background: #eeeeee;
+            font-size: 22px;
+            cursor: pointer;
+        }
+
+        #result {
+            max-height: 85px;
+            overflow-y: auto;
+            flex-shrink: 0;
+        }
+
+        #result button {
+            display: block;
+            width: 100%;
+            padding: 8px;
+            margin: 3px 0;
+            text-align: left;
+            border: none;
+            border-radius: 8px;
+            background: #eeeeee;
+            cursor: pointer;
+        }
+
+        #arrivals {
+            flex: 0 1 auto;
+            max-height: 180px;
+            overflow-y: auto;
+        }
+
+        #arrivals p {
+            padding: 8px;
+            margin: 3px 0;
+            border-radius: 8px;
+            background: #eeeeee;
+        }
+
+        #selectedStopRow {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        #selectedStopRow[hidden] {
+            display: none;
+        }
+
+        .selection-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+
+        #favoriteSelectionButton {
+            width: 30px;
+            height: 30px;
+            border: none;
+            border-radius: 50%;
+            background: #dce6f5;
+            color: #425574;
+            font-size: 21px;
+            line-height: 1;
+            cursor: pointer;
+            transition: background 0.15s, color 0.15s;
+        }
+
+        #favoriteSelectionButton:hover {
+            background: #cbd9ed;
+        }
+
+        #favoriteSelectionButton[aria-pressed="true"] {
+            background: #fce8ec;
+            color: #d9485f;
+        }
+
+        #clearStopButton {
+            flex-shrink: 0;
+            width: 28px;
+            height: 28px;
+            border: none;
+            border-radius: 50%;
+            background: #eeeeee;
+            color: #555555;
+            font-size: 20px;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        #tripDetails {
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            box-sizing: border-box;
+            padding: 20px;
+            background: rgba(255, 255, 255, 0.98);
+            overflow-y: auto;
+        }
+
+        #tripHeading {
+            text-align: center;
+            margin: 20px 0;
+        }
+
+        #tripTimeline {
+            max-width: 650px;
+            margin: 20px auto;
+        }
+
+        #tripDetails > button {
+            padding: 10px 16px;
+            border: none;
+            border-radius: 12px;
+            background: #eeeeee;
+            font-size: 15px;
+            cursor: pointer;
+        }
+
+        /* ===== AusTransit visual redesign ===== */
+
+        :root {
+            --navy: #142b4b;
+            --navy-light: #203e65;
+            --blue: #3478df;
+            --blue-light: #eaf2ff;
+            --text: #172640;
+            --muted: #718096;
+            --border: #e1e7f0;
+            --surface: #ffffff;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+                Roboto, sans-serif;
+            color: var(--text);
+            background: #f4f7fb;
+        }
+
+        /* Header */
+
+        #appHeader {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            left: auto;
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            width: auto;
+            max-width: calc(100% - 80px);
+            box-sizing: border-box;
+        }
+
+        #accountButton {
+            padding: 9px 16px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--surface);
+            color: var(--navy);
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        #accountButton:hover {
+            background: var(--blue-light);
+        }
+
+        #appHeader img {
+            display: block;
+            width: 270px;
+            max-width: 100%;
+            height: auto;
+            object-fit: contain;
+        }
+
+        /* Map */
+
+        #map {
+            z-index: 0;
+        }
+
+        /* Main search panel */
+
+        #bottomPanel {
+            left: 16px;
+            right: 16px;
+            bottom: 16px;
+            width: auto;
+            max-height: 46vh;
+            padding: 16px;
+            gap: 12px;
+            background: var(--navy);
+            color: white;
+            border: 1px solid var(--navy-light);
+            border-radius: 22px;
+            box-shadow: 0 8px 30px rgba(20, 40, 70, 0.3);
+            backdrop-filter: blur(14px);
+        }
+
+        #stopInput {
+            background: #ffffff;
+            color: var(--text);
+            border: 1px solid #b9c9df;
+        }
+
+        #searchModeButton {
+            background: var(--navy-light);
+            color: white;
+        }
+
+        #searchModeButton:hover {
+            background: #315985;
+        }
+
+        #result button,
+        #arrivals p {
+            background: var(--navy-light);
+            color: white;
+            border: 1px solid #355477;
+        }
+
+        #result button:hover,
+        #arrivals p:hover {
+            background: #315985;
+            border-color: #5b80ad;
+        }
+
+        #selectedStopRow {
+            background: #203e65;
+            border-color: #42658e;
+            color: white;
+        }
+
+        #clearStopButton {
+            background: #355477;
+            color: white;
+        }
+
+        #clearStopButton:hover {
+            background: #496b94;
+        }
+
+        /* Search field */
+
+        #searchForm {
+            gap: 10px;
+        }
+
+        #stopInput {
+            padding: 13px 16px;
+            border: 1px solid #d8e0ed;
+            border-radius: 14px;
+            background: #f7f9fc;
+            color: var(--text);
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+
+        #stopInput:focus {
+            border-color: var(--blue);
+            box-shadow: 0 0 0 3px rgba(52, 120, 223, 0.13);
+            background: white;
+        }
+
+        #stopInput::placeholder {
+            color: #8995a8;
+        }
+
+        #searchModeButton {
+            width: 50px;
+            border-radius: 14px;
+            background: var(--blue-light);
+            color: var(--navy);
+            font-size: 21px;
+            transition: background 0.2s, transform 0.2s;
+        }
+
+        #searchModeButton:hover {
+            background: #dce9ff;
+        }
+
+        #searchModeButton:active {
+            transform: scale(0.95);
+        }
+
+        /* Search results */
+
+        #result {
+            max-height: 120px;
+            overflow-y: auto;
+        }
+
+        #result button {
+            padding: 11px 13px;
+            margin: 4px 0;
+            border: 1px solid var(--border);
+            border-radius: 11px;
+            background: #f8faff;
+            color: var(--text);
+            font-size: 14px;
+            transition: background 0.15s;
+        }
+
+        #result button:hover {
+            background: var(--blue-light);
+        }
+
+        /* Selected stop / place */
+
+        #selectedStopRow {
+            padding: 11px 13px;
+            border: 1px solid #d8e4fa;
+            border-radius: 13px;
+            background: #f0f5ff;
+            color: var(--navy);
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        #clearStopButton {
+            width: 30px;
+            height: 30px;
+            background: #dce6f5;
+            color: #425574;
+            font-size: 21px;
+            transition: background 0.15s;
+        }
+
+        #clearStopButton:hover {
+            background: #cbd9ed;
+        }
+
+        /* Arrivals */
+
+        #arrivals {
+            max-height: 200px;
+        }
+
+        #arrivals p {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 12px 13px;
+            margin: 6px 0;
+            border: 1px solid var(--border);
+            border-radius: 13px;
+            background: white;
+            color: var(--text);
+            font-size: 14px;
+            box-shadow: 0 1px 3px rgba(20, 40, 70, 0.04);
+            transition: border-color 0.15s, background 0.15s;
+        }
+
+        #arrivals p:hover {
+            border-color: #b8cdef;
+            background: #f8faff;
+        }
+
+        #arrivals p span {
+            flex-shrink: 0;
+        }
+
+        /* Trip details */
+
+        #tripDetails {
+            background: #f7f9fc;
+            color: var(--text);
+        }
+
+        #tripHeading {
+            color: var(--navy);
+            font-size: 24px;
+        }
+
+        #tripDetails > button {
+            background: var(--blue-light);
+            color: var(--navy);
+            font-weight: 600;
+            transition: background 0.15s;
+        }
+
+        #tripBrandMark {
+            position: absolute;
+            top: 18px;
+            right: 20px;
+            width: 110px;
+            height: auto;
+            object-fit: contain;
+        }
+
+        #tripDetails > button:hover {
+            background: #dce9ff;
+        }
+
+        #tripTimeline {
+            padding: 18px;
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            background: white;
+            box-shadow: 0 3px 12px rgba(20, 40, 70, 0.06);
+        }
+
+        #tripTimeline details {
+            padding-bottom: 12px;
+            margin-bottom: 12px;
+            border-bottom: none;
+        }
+
+        #tripTimeline summary {
+            color: var(--muted);
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        /* Mobile layout */
+
+        @media (max-width: 600px) {
+            #appHeader {
+                top: 9px;
+                right: 10px;
+                left: auto;
+                width: max-content;
+                max-width: calc(100% - 80px);
+                height: 57px;
+                padding: 6px 10px;
+                border-radius: 14px;
+            }
+
+            #appHeader img {
+                width: 225px;
+            }
+
+            #tripBrandMark {
+                top: 14px;
+                right: 14px;
+                width: 85px;
+            }
+
+            #bottomPanel {
+                left: 9px;
+                right: 9px;
+                bottom: 9px;
+                max-height: 48vh;
+                padding: 12px;
+                border-radius: 19px;
+            }
+
+            #tripDetails {
+                padding: 14px;
+            }
+
+            #tripTimeline {
+                padding: 12px;
+            }
+        }
+
+        .account-screen {
+            position: fixed;
+            inset: 0;
+            z-index: 2000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background: rgba(10, 25, 45, 0.55);
+            box-sizing: border-box;
+            overflow-y: auto;
+        }
+
+        .account-screen.hidden {
+            display: none;
+        }
+
+        .account-panel {
+            position: relative;
+            width: 100%;
+            max-width: 400px;
+            padding: 32px;
+            border-radius: 16px;
+            background: var(--surface);
+            box-shadow: 0 16px 48px rgba(0, 0, 0, 0.2);
+            box-sizing: border-box;
+            max-height: calc(100vh - 40px);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+        }
+
+        .account-logo {
+            display: block;
+            width: 220px;
+            max-width: 100%;
+            height: auto;
+            object-fit: contain;
+            margin: 0 auto 16px;
+            padding: 12px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--surface);
+            box-sizing: border-box;
+        }
+
+        .account-logo[hidden] {
+            display: none;
+        }
+
+        .account-panel h2 {
+            margin: 0 0 8px;
+            color: var(--navy);
+            text-align: center;
+        }
+
+        .account-panel > p {
+            color: var(--muted);
+            text-align: center;
+            line-height: 1.5;
+        }
+
+        #accountFavorites {
+            margin-top: 24px;
+            text-align: left;
+        }
+
+        .favorite-section + .favorite-section {
+            margin-top: 22px;
+        }
+
+        .favorite-section h3 {
+            margin: 0 0 10px;
+            color: var(--navy);
+            font-size: 16px;
+        }
+
+        .favorite-item {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: #f8faff;
+            color: var(--text);
+            font: inherit;
+            font-size: 14px;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .favorite-item:hover {
+            background: var(--blue-light);
+            border-color: #b8cdef;
+        }
+
+        #savedPlacesList,
+        #favoriteStopsList {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .favorite-empty {
+            color: var(--muted);
+            font-size: 14px;
+            margin: 0;
+        }
+
+        .close-account {
+            position: absolute;
+            top: 12px;
+            right: 14px;
+            border: none;
+            background: none;
+            color: var(--muted);
+            font-size: 26px;
+            cursor: pointer;
+        }
+
+        #loginForm, #registerForm {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-top: 24px;
+        }
+
+        #loginForm[hidden],
+        #registerForm[hidden] {
+            display: none;
+        }
+
+        #loginForm label, #registerForm label {
+            color: var(--text);
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        #loginForm input, #registerForm input {
+            width: 100%;
+            padding: 11px 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            font: inherit;
+            box-sizing: border-box;
+        }
+
+        #loginForm input:focus, #registerForm input:focus {
+            outline: 2px solid var(--blue);
+            outline-offset: 1px;
+        }
+
+        #loginForm > button,
+        #registerForm > button,
+        #logoutButton {
+            margin-top: 10px;
+            padding: 12px;
+            border: none;
+            border-radius: 8px;
+            background: var(--navy);
+            color: white;
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .account-switch {
+            margin: 20px 0 0;
+            font-size: 14px;
+        }
+
+        .account-switch button {
+            border: none;
+            background: none;
+            color: var(--blue);
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        #accountMessage {
+            margin-top: 14px;
+            color: #c0392b;
+            font-size: 14px;
+            text-align: center;
+        }
+
+    </style>
+</head>
+
+<body>
+    <header id="appHeader">
+        <img
+            src="/ausTransit-primary-logo.png"
+            alt="AusTransit"
+        >
+
+        <button id="accountButton" onclick="openAccountScreen()">
+            Sign in
+        </button>
+    </header>
+
+    <div id="accountScreen" class="account-screen hidden">
+        <div class="account-panel">
+            <button
+                id="closeAccountButton"
+                class="close-account"
+                onclick="closeAccountScreen()"
+                aria-label="Close"
+            >&times;</button>
+
+            <img
+                src="/ausTransit-primary-logo.png"
+                alt="AusTransit"
+                class="account-logo"
+            >
+
+            <h2 id="accountTitle">Welcome to AusTransit</h2>
+            <p id="accountDescription">
+                Sign in to access your saved places and favorite bus stops.
+            </p>
+
+            <div id="accountMessage" role="status"></div>
+            <div id="accountFavorites" hidden>
+                <section class="favorite-section">
+                    <h3>Saved places</h3>
+                    <div id="savedPlacesList"></div>
+                </section>
+
+                <section class="favorite-section">
+                    <h3>Favorite bus stops</h3>
+                    <div id="favoriteStopsList"></div>
+                </section>
+            </div>
+
+            <form id="loginForm">
+                <label for="loginIdentifier">Username or email</label>
+                <input
+                    id="loginIdentifier"
+                    type="text"
+                    autocomplete="username"
+                    required
+                >
+
+                <label for="loginPassword">Password</label>
+                <input
+                    id="loginPassword"
+                    type="password"
+                    autocomplete="current-password"
+                    required
+                >
+
+                <button type="submit">Sign in</button>
+            </form>
+
+            <form id="registerForm" hidden>
+                <label for="registerUsername">Username</label>
+                <input
+                    id="registerUsername"
+                    type="text"
+                    autocomplete="username"
+                    required
+                >
+
+                <label for="registerEmail">Email</label>
+                <input
+                    id="registerEmail"
+                    type="email"
+                    autocomplete="email"
+                    required
+                >
+
+                <label for="registerPassword">Password</label>
+                <input
+                    id="registerPassword"
+                    type="password"
+                    autocomplete="new-password"
+                    minlength="12"
+                    required
+                >
+
+                <label for="confirmPassword">Confirm password</label>
+                <input
+                    id="confirmPassword"
+                    type="password"
+                    autocomplete="new-password"
+                    minlength="12"
+                    required
+                >
+
+                <button type="submit">Create account</button>
+            </form>
+
+            <button id="logoutButton" type="button" hidden onclick="logoutAccount()">
+                Sign out
+            </button>
+
+            <p class="account-switch" id="accountSwitch">
+                Don't have an account?
+                <button type="button" onclick="showRegisterForm()">Create one</button>
+            </p>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <div id="bottomPanel">
+        <form id="searchForm">
+            <input
+                type="text"
+                id="stopInput"
+                placeholder="Search for a bus stop..."
+            >
+
+            <button
+                type="button"
+                id="searchModeButton"
+                onclick="toggleSearchMode()"
+                title="Switch search mode"
+            >🚌</button>
+        </form>
+
+        <div id="selectedStopRow" hidden>
+            <span id="selectedStopText"></span>
+            <div class="selection-actions">
+                <button
+                    id="favoriteSelectionButton"
+                    type="button"
+                    aria-label="Add to favorites"
+                >♡</button>
+                <button
+                    id="clearStopButton"
+                    onclick="clearSelectedStop()"
+                    aria-label="Close selection"
+                >×</button>
+            </div>
+        </div>
+
+        <div id="result"></div>
+        <div id="arrivals"></div>
+    </div>
+
+    <div id="tripDetails" hidden>
+        <button onclick="showArrivals()">← Back to arrivals</button>
+
+        <img
+            id="tripBrandMark"
+            src="/ausTransit-compact-logo.png"
+            alt="AusTransit"
+        >
+
+        <h2 id="tripHeading">Trip details</h2>
+        <div id="tripTimeline"></div>
+    </div>
+
+    <script>
+        let stops = [];
+        let routes = {};
+        let selectedStopId = null;
+        let selectedPlace = null;
+        let searchMode = "bus";
+        let accountSavedPlaces = [];
+        let accountFavoriteStops = [];
+
+        const map = L.map("map").setView([30.2672, -97.7431], 12);
+
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            attribution: "&copy; OpenStreetMap contributors"
+        }).addTo(map);
+
+        let stopMarkers = {};
+        let placeMarkers = [];
+
+        map.on("zoomend", renderStopMarkers);
+
+        async function openAccountScreen() {
+            document.getElementById("accountScreen").classList.remove("hidden");
+
+            await checkAccountStatus();
+
+            const signedIn =
+                !document.getElementById("logoutButton").hidden;
+
+            if (signedIn) {
+                document.getElementById("loginForm").hidden = true;
+                document.getElementById("registerForm").hidden = true;
+                document.getElementById("accountSwitch").hidden = true;
+                document.getElementById("logoutButton").hidden = false;
+            } else {
+                showLoginForm();
+                document.getElementById("accountSwitch").hidden = false;
+            }
+        }
+
+        function closeAccountScreen() {
+            document.getElementById("accountScreen").classList.add("hidden");
+        }
+
+        function showRegisterForm() {
+            document.querySelector(".account-logo").hidden = false;
+            document.getElementById("accountDescription").hidden = false;
+            document.getElementById("accountMessage").hidden = false;
+            document.getElementById("accountFavorites").hidden = true;
+            document.getElementById("logoutButton").hidden = true;
+            document.getElementById("loginForm").hidden = true;
+            document.getElementById("registerForm").hidden = false;
+
+            document.getElementById("accountTitle").textContent = "Create your account";
+            document.getElementById("accountDescription").textContent =
+                "Create an account to save your favorite places and bus stops.";
+
+            document.getElementById("accountSwitch").innerHTML =
+                'Already have an account? <button type="button" onclick="showLoginForm()">Sign in</button>';
+
+            document.getElementById("accountMessage").textContent = "";
+        }
+
+        function showLoginForm() {
+            document.querySelector(".account-logo").hidden = false;
+            document.getElementById("accountDescription").hidden = false;
+            document.getElementById("accountMessage").hidden = false;
+            document.getElementById("accountFavorites").hidden = true;
+            document.getElementById("logoutButton").hidden = true;
+            document.getElementById("registerForm").hidden = true;
+            document.getElementById("loginForm").hidden = false;
+
+            document.getElementById("accountTitle").textContent = "Welcome to AusTransit";
+            document.getElementById("accountDescription").textContent =
+                "Sign in to access your saved places and favorite bus stops.";
+
+            document.getElementById("accountSwitch").innerHTML =
+                "Don't have an account? <button type='button' onclick='showRegisterForm()'>Create one</button>";
+
+            document.getElementById("accountMessage").textContent = "";
+        }
+
+                document.getElementById("accountScreen").addEventListener("click", function(event) {
+            if (event.target === this) {
+                closeAccountScreen();
+            }
+        });
+
+        document.getElementById("registerForm").addEventListener("submit", async function(event) {
+            event.preventDefault();
+
+            const username = document.getElementById("registerUsername").value.trim();
+            const email = document.getElementById("registerEmail").value.trim();
+            const password = document.getElementById("registerPassword").value;
+            const confirmPassword = document.getElementById("confirmPassword").value;
+            const message = document.getElementById("accountMessage");
+
+            message.style.color = "#c0392b";
+
+            if (password !== confirmPassword) {
+                message.textContent = "Passwords do not match.";
+                return;
+            }
+
+            if (new TextEncoder().encode(password).length > 72) {
+                message.textContent = "Password must be no more than 72 UTF-8 bytes.";
+                return;
+            }
+
+            try {
+                const response = await fetch("/api/account/register", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({ username, email, password })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    message.textContent = data.error || "Could not create your account.";
+                    return;
+                }
+
+                message.style.color = "#16803c";
+                message.textContent = "Account created successfully! You're signed in.";
+
+                document.getElementById("accountButton").textContent = "Account";
+                document.getElementById("registerForm").reset();
+                document.getElementById("logoutButton").hidden = false;
+                document.getElementById("loginForm").hidden = true;
+                document.getElementById("registerForm").hidden = true;
+                document.getElementById("accountSwitch").hidden = true;
+
+                document.getElementById("accountTitle").textContent =
+                    `Signed in as ${data.user.username}`;
+                document.getElementById("accountFavorites").hidden = false;
+                await loadAccountFavorites();
+
+                document.getElementById("accountDescription").hidden = true;
+                document.querySelector(".account-logo").hidden = true;
+                document.getElementById("accountMessage").hidden = true;
+            } catch (error) {
+                message.textContent = "Could not connect to the server. Please try again.";
+            }
+        });
+
+        document.getElementById("loginForm").addEventListener("submit", async function(event) {
+            event.preventDefault();
+
+            const identifier = document.getElementById("loginIdentifier").value.trim();
+            const password = document.getElementById("loginPassword").value;
+            const message = document.getElementById("accountMessage");
+
+            message.style.color = "#c0392b";
+
+            try {
+                const response = await fetch("/api/account/login", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({ identifier, password })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    message.textContent = data.error || "Sign in failed.";
+                    return;
+                }
+
+                message.style.color = "#16803c";
+                message.textContent = "Signed in successfully!";
+
+                document.getElementById("accountButton").textContent = "Account";
+                document.getElementById("loginForm").reset();
+                document.getElementById("logoutButton").hidden = false;
+                document.getElementById("loginForm").hidden = true;
+                document.getElementById("registerForm").hidden = true;
+                document.getElementById("accountSwitch").hidden = true;
+
+                document.getElementById("accountTitle").textContent =
+                    `Signed in as ${data.user.username}`;
+                document.getElementById("accountFavorites").hidden = false;
+                await loadAccountFavorites();
+
+                document.getElementById("accountDescription").hidden = true;
+                document.querySelector(".account-logo").hidden = true;
+                document.getElementById("accountMessage").hidden = true;
+            } catch (error) {
+                message.textContent = "Could not connect to the server. Please try again.";
+            }
+        });
+
+        async function loadAccountFavorites() {
+            const favorites = document.getElementById("accountFavorites");
+            const savedPlacesList = document.getElementById("savedPlacesList");
+            const favoriteStopsList = document.getElementById("favoriteStopsList");
+
+            try {
+                const [placesResponse, stopsResponse] = await Promise.all([
+                    fetch("/api/account/places"),
+                    fetch("/api/account/stops")
+                ]);
+
+                if (!placesResponse.ok || !stopsResponse.ok) {
+                    throw new Error("Could not load favorites.");
+                }
+
+                const places = await placesResponse.json();
+                const favoriteStops = await stopsResponse.json();
+                accountSavedPlaces = places;
+                accountFavoriteStops = favoriteStops;
+
+                savedPlacesList.replaceChildren();
+                favoriteStopsList.replaceChildren();
+
+                if (places.length === 0) {
+                    const empty = document.createElement("p");
+                    empty.className = "favorite-empty";
+                    empty.textContent = "No saved places yet.";
+                    savedPlacesList.appendChild(empty);
+                } else {
+                    places.forEach(place => {
+                        const item = document.createElement("button");
+                        item.type = "button";
+                        item.className = "favorite-item";
+                        item.textContent = capitalized(place.name);
+
+                        item.addEventListener("click", () => {
+                            closeAccountScreen();
+
+                            const savedPlace = {
+                                lat: Number(place.latitude),
+                                lon: Number(place.longitude)
+                            };
+
+                            const name = place.name;
+                            selectPlace(savedPlace, name);
+                        });
+
+                        savedPlacesList.appendChild(item);
+                    });
+                }
+
+                if (favoriteStops.length === 0) {
+                    const empty = document.createElement("p");
+                    empty.className = "favorite-empty";
+                    empty.textContent = "No favorite bus stops yet.";
+                    favoriteStopsList.appendChild(empty);
+                } else {
+                    favoriteStops.forEach(stop => {
+                        const item = document.createElement("button");
+                        item.type = "button";
+                        item.className = "favorite-item";
+                        item.textContent = capitalized(stop.stop_name);
+
+                        item.addEventListener("click", () => {
+                            const matchingStop = stops.find(
+                                item => String(item.id) === String(stop.stop_id)
+                            );
+
+                            if (!matchingStop) return;
+
+                            closeAccountScreen();
+                            selectStop(matchingStop);
+                        });
+
+                        favoriteStopsList.appendChild(item);
+                    });
+                }
+
+                favorites.hidden = false;
+            } catch (error) {
+                console.error("Error loading account favorites:", error);
+            }
+        }
+
+        async function checkAccountStatus() {
+            try {
+                const response = await fetch("/api/account/me");
+                const data = await response.json();
+
+                const signedIn = data.authenticated;
+
+                document.getElementById("accountButton").textContent =
+                    signedIn ? "Account" : "Sign in";
+
+                document.getElementById("logoutButton").hidden = !signedIn;
+
+                if (signedIn) {
+                    document.getElementById("accountTitle").textContent =
+                        `Signed in as ${data.user.username}`;
+
+                    document.getElementById("accountDescription").hidden = true;
+                    document.getElementById("accountFavorites").hidden = false;
+
+                    document.querySelector(".account-logo").hidden = true;
+                    document.getElementById("accountMessage").hidden = true;
+                    document.getElementById("loginForm").hidden = true;
+                    document.getElementById("registerForm").hidden = true;
+                    document.getElementById("accountSwitch").hidden = true;
+
+                    await loadAccountFavorites();
+                }
+            } catch (error) {
+                document.getElementById("accountButton").textContent = "Sign in";
+                document.getElementById("logoutButton").hidden = true;
+                accountSavedPlaces = [];
+                accountFavoriteStops = [];
+                updateFavoriteSelectionButton();
+            }
+        }
+
+        async function logoutAccount() {
+            const message = document.getElementById("accountMessage");
+
+            try {
+                const response = await fetch("/api/account/logout", {
+                    method: "POST"
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    message.textContent = data.error || "Could not sign out.";
+                    return;
+                }
+
+                document.getElementById("accountButton").textContent = "Sign in";
+                document.getElementById("logoutButton").hidden = true;
+
+                message.style.color = "#16803c";
+                message.textContent = "You've signed out.";
+
+                showLoginForm();
+
+                document.getElementById("accountDescription").hidden = false;
+                document.getElementById("accountSwitch").hidden = false;
+                document.getElementById("logoutButton").hidden = true;
+            } catch (error) {
+                message.textContent = "Could not connect to the server.";
+            }
+        }
+
+        checkAccountStatus();
+
+        // Parse CSV rows while respecting quoted fields.
+        function parseCSVLine(line) {
+            const fields = [];
+            let field = "";
+            let quoted = false;
+
+            for (let i = 0; i < line.length; i++) {
+                const char = line[i];
+
+                if (char === '"') {
+                    if (quoted && line[i + 1] === '"') {
+                        field += '"';
+                        i++;
+                    } else {
+                        quoted = !quoted;
+                    }
+                } else if (char === "," && !quoted) {
+                    fields.push(field);
+                    field = "";
+                } else {
+                    field += char;
+                }
+            }
+
+            fields.push(field);
+            return fields;
+        }
+
+        function capitalized(text) {
+            return String(text || "")
+                .toLowerCase()
+                .split(/([ /()-])/)
+                .map(word => {
+                    const lower = word.toLowerCase();
+
+                    if ([
+                        "nb", "sb", "eb", "wb", "kb", "cb",
+                        "ut", "ne", "nw", "se", "sw", "abia"
+                    ].includes(lower)) {
+                        return lower.toUpperCase();
+                    }
+
+                    return lower.charAt(0).toUpperCase() +
+                        lower.slice(1);
+                })
+                .join("");
+        }
+
+        async function loadStops() {
+            const response = await fetch("stops.txt");
+
+            if (!response.ok) {
+                throw new Error("Couldn't load bus stops.");
+            }
+
+            const data = await response.text();
+            const lines = data.trim().split(/\r?\n/);
+            const headers = parseCSVLine(lines[0]);
+
+            const idIndex = headers.indexOf("stop_id");
+            const nameIndex = headers.indexOf("stop_name");
+            const latIndex = headers.indexOf("stop_lat");
+            const lonIndex = headers.indexOf("stop_lon");
+
+            stops = lines.slice(1).map(line => {
+                const columns = parseCSVLine(line);
+
+                return {
+                    id: columns[idIndex]?.trim(),
+                    name: columns[nameIndex]?.trim(),
+                    lat: Number(columns[latIndex]),
+                    lon: Number(columns[lonIndex])
+                };
+            }).filter(stop =>
+                stop.id &&
+                stop.name &&
+                Number.isFinite(stop.lat) &&
+                Number.isFinite(stop.lon)
+            );
+
+            renderStopMarkers();
+        }
+
+        async function loadRoutes() {
+            const response = await fetch("routes.txt");
+
+            if (!response.ok) {
+                throw new Error("Couldn't load routes.");
+            }
+
+            const data = await response.text();
+            const lines = data.trim().split(/\r?\n/);
+            const headers = parseCSVLine(lines[0]);
+
+            const idIndex = headers.indexOf("route_id");
+            const nameIndex = headers.indexOf("route_short_name");
+            const colorIndex = headers.indexOf("route_color");
+            const textColorIndex = headers.indexOf("route_text_color");
+
+            lines.slice(1).forEach(line => {
+                const columns = parseCSVLine(line);
+                const id = columns[idIndex]?.trim();
+
+                if (!id) return;
+
+                routes[id] = {
+                    name: columns[nameIndex]?.trim(),
+                    color: columns[colorIndex]?.trim()
+                        ? "#" + columns[colorIndex].trim()
+                        : "#777777",
+                    textColor: columns[textColorIndex]?.trim()
+                        ? "#" + columns[textColorIndex].trim()
+                        : "#ffffff"
+                };
+            });
+        }
+
+        function renderStopMarkers() {
+            Object.values(stopMarkers).forEach(marker => {
+                map.removeLayer(marker);
+            });
+
+            stopMarkers = {};
+
+            const zoom = map.getZoom();
+
+            if (zoom < 14) return;
+
+            stops.forEach(stop => {
+                const isSelected = stop.id === selectedStopId;
+                let marker;
+
+                if (isSelected) {
+                    marker = L.marker([stop.lat, stop.lon], {
+                        icon: L.divIcon({
+                            className: "",
+                            html: `<svg width="24" height="32" viewBox="0 0 24 32">
+                                <path d="M12 0C5.4 0 0 5.4 0 12c0 8 12 20 12 20s12-12 12-20C24 5.4 18.6 0 12 0Z" fill="red"/>
+                                <circle cx="12" cy="12" r="4" fill="white"/>
+                            </svg>`,
+                            iconSize: [24, 32],
+                            iconAnchor: [12, 32]
                         })
-                        .join("");
-                }
-
-                async function loadStops() {
-                    const response = await fetch("stops.txt");
-                    const data = await response.text();
-
-                    const lines = data.split("\n");
-                    const headers = lines[0].split(",");
-
-                    const nameIndex = headers.indexOf("stop_name");
-                    const idIndex = headers.indexOf("stop_id");
-                    const latIndex = headers.indexOf("stop_lat");
-                    const lonIndex = headers.indexOf("stop_lon");
-
-                    stops = lines.slice(1).map(line => {
-
-                      const columns = line.split(",");
-
-                       return {
-                          id: columns[idIndex]?.trim(),
-                          name: columns[nameIndex]?.trim(),
-                          lat: Number(columns[latIndex]),
-                          lon: Number(columns[lonIndex])
-                        };
-                    }).filter(stop => stop.id && stop.name);
-
-                    stops.forEach(stop => {
-                        if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lon)) return;
-
-                        const marker = L.marker([stop.lat, stop.lon]).addTo(map);
-
-                        marker.bindPopup(stop.name);
-
-                        stopMarkers[stop.id] = marker;
                     });
-                    console.log("First loaded stop:", stops[0]);
-                    console.log("First stop ID:", stops[0]?.id);
-                    console.log("ID column index:", idIndex);
-
-                    renderStopMarkers();
-                    console.log("Stop count:", stops.length);
-                    console.log("First stop:", stops[0]);
-                    console.log("Map zoom:", map.getZoom());
-                }
-
-                function renderStopMarkers() {
-                    Object.values(stopMarkers).forEach(marker => map.removeLayer(marker));
-                    stopMarkers = {};
-
-                    const zoom = map.getZoom();
-
-                    if (zoom < 14) return;
-
-                    stops.forEach(stop => {
-                        if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lon)) return;
-
-                        const isSelected = stop.id === selectedStopId;
-                        let marker;
-
-                        if (isSelected) {
-                            marker = L.marker([stop.lat, stop.lon], {
-                                icon: L.divIcon({
-                                    className: "",
-                                    html: `<svg width="24" height="32" viewBox="0 0 24 32">
-                                        <path d="M12 0C5.4 0 0 5.4 0 12c0 8 12 20 12 20s12-12 12-20C24 5.4 18.6 0 12 0Z" fill="red"/>
-                                        <circle cx="12" cy="12" r="4" fill="white"/>
-                                    </svg>`,
-                                    iconSize: [24, 32],
-                                    iconAnchor: [12, 32]
-                                })
-                            });
-                        } else if (zoom < 16 || selectedStopId) {
-                            marker = L.circleMarker([stop.lat, stop.lon], {
-                                radius: 2,
-                                color: "#2563eb",
-                                fillColor: "#2563eb",
-                                fillOpacity: 0.9,
-                                weight: 0
-                            });
-                        } else {
-                            marker = L.marker([stop.lat, stop.lon]);
-                        }
-
-                        marker.bindPopup(stop.name);
-                        marker.addTo(map);
-
-                        stopMarkers[stop.id] = marker;
+                } else if (zoom < 16 || selectedStopId || selectedPlace) {
+                    marker = L.circleMarker([stop.lat, stop.lon], {
+                        radius: 2,
+                        color: "#2563eb",
+                        fillColor: "#2563eb",
+                        fillOpacity: 0.9,
+                        weight: 0
                     });
+                } else {
+                    marker = L.marker([stop.lat, stop.lon]);
                 }
 
-                async function loadRoutes() {
-                    const response = await fetch("routes.txt");
-                    const data = await response.text();
+                marker.bindPopup(capitalized(stop.name));
 
-                    const lines = data.split("\n");
-                    const headers = lines[0].split(",");
+                marker.on("click", async () => {
+                    await selectStop(stop);
+                });
 
-                    const idIndex = headers.indexOf("route_id");
-                    const nameIndex = headers.indexOf("route_short_name");
-                    const colorIndex = headers.indexOf("route_color");
-                    const textColorIndex = headers.indexOf("route_text_color");
+                marker.addTo(map);
+                stopMarkers[stop.id] = marker;
+            });
+        }
 
-                    lines.slice(1).forEach(line => {
-                        const columns = line.split(",");
+        function updateFavoriteSelectionButton() {
+            const button = document.getElementById("favoriteSelectionButton");
+            let isFavorite = false;
 
-                        const id = columns[idIndex]?.trim();
+            if (selectedStopId !== null) {
+                isFavorite = accountFavoriteStops.some(stop =>
+                    String(stop.stop_id) === String(selectedStopId)
+                );
+            } else if (selectedPlace) {
+                isFavorite = accountSavedPlaces.some(place =>
+                    place.name === selectedPlace.name &&
+                    Number(place.latitude) === selectedPlace.lat &&
+                    Number(place.longitude) === selectedPlace.lon
+                );
+            }
 
-                        if (!id) return;
+            button.textContent = isFavorite ? "♥" : "♡";
+            button.setAttribute("aria-pressed", String(isFavorite));
+            button.setAttribute(
+                "aria-label",
+                isFavorite ? "Remove from favorites" : "Add to favorites"
+            );
+        }
 
-                        routes[id] = {
-                            name: columns[nameIndex]?.trim(),
-                            color: "#" + columns[colorIndex]?.trim(),
-                            textColor: "#" + columns[textColorIndex]?.trim()
-                        };
+        async function toggleSelectedFavorite() {
+            const accountResponse = await fetch("/api/account/me");
+            const account = await accountResponse.json();
+
+            if (!account.authenticated) {
+                openAccountScreen();
+                return;
+            }
+
+            if (selectedStopId !== null) {
+                const stop = stops.find(
+                    item => String(item.id) === String(selectedStopId)
+                );
+
+                if (!stop) return;
+
+                const favorite = accountFavoriteStops.find(
+                    item => String(item.stop_id) === String(selectedStopId)
+                );
+
+                const response = favorite
+                    ? await fetch(`/api/account/stops/${favorite.id}`, {
+                        method: "DELETE"
+                    })
+                    : await fetch("/api/account/stops", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            stopId: String(stop.id),
+                            stopName: stop.name
+                        })
                     });
 
-                    console.log("Loaded routes:", routes);
+                if (!response.ok) {
+                    alert("Unable to update favorite.");
+                    return;
+                }
+            } else if (selectedPlace) {
+                const favorite = accountSavedPlaces.find(place =>
+                    place.name === selectedPlace.name &&
+                    Number(place.latitude) === selectedPlace.lat &&
+                    Number(place.longitude) === selectedPlace.lon
+                );
+
+                const response = favorite
+                    ? await fetch(`/api/account/places/${favorite.id}`, {
+                        method: "DELETE"
+                    })
+                    : await fetch("/api/account/places", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            name: selectedPlace.name,
+                            latitude: selectedPlace.lat,
+                            longitude: selectedPlace.lon
+                        })
+                    });
+
+                if (!response.ok) {
+                    alert("Unable to update favorite.");
+                    return;
+                }
+            }
+
+            await loadAccountFavorites();
+            updateFavoriteSelectionButton();
+        }
+
+        async function selectStop(stop) {
+            selectedStopId = stop.id;
+            selectedPlace = null;
+
+            renderStopMarkers();
+
+            const marker = stopMarkers[stop.id];
+            if (marker) marker.openPopup();
+
+            document.getElementById("selectedStopText").textContent =
+                "Selected stop: " + capitalized(stop.name) +
+                " (ID: " + stop.id + ")";
+
+            document.getElementById("selectedStopRow").hidden = false;
+            updateFavoriteSelectionButton();
+            document.getElementById("result").innerHTML = "";
+
+            await loadArrivals(stop.id);
+            centerStopAbovePanel(stop);
+        }
+
+        function centerStopAbovePanel(stop) {
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    const targetZoom = Math.max(map.getZoom(), 16);
+
+                    map.setZoom(targetZoom, { animate: false });
+
+                    const panel = document.getElementById("bottomPanel");
+                    const heading = document.getElementById("appHeader");
+                    const mapRect = map.getContainer().getBoundingClientRect();
+
+                    const top = heading.getBoundingClientRect().bottom -
+                        mapRect.top;
+
+                    const bottom = panel.hidden
+                        ? mapRect.height
+                        : panel.getBoundingClientRect().top - mapRect.top;
+
+                    const targetX = map.getSize().x / 2;
+                    const targetY = top + (bottom - top) * 0.4;
+
+                    const point = map.latLngToContainerPoint([
+                        stop.lat,
+                        stop.lon
+                    ]);
+
+                    const newCenter = map.containerPointToLatLng([
+                        map.getSize().x / 2 + point.x - targetX,
+                        map.getSize().y / 2 + point.y - targetY
+                    ]);
+
+                    map.setView(newCenter, targetZoom, {
+                        animate: false
+                    });
+                });
+            });
+        }
+
+        function toggleSearchMode() {
+            const button = document.getElementById("searchModeButton");
+            const input = document.getElementById("stopInput");
+
+            searchMode = searchMode === "bus" ? "place" : "bus";
+
+            if (searchMode === "bus") {
+                button.textContent = "🚌";
+                input.placeholder = "Search for a bus stop...";
+
+                placeMarkers.forEach(marker => map.removeLayer(marker));
+                placeMarkers = [];
+
+                renderStopMarkers();
+            } else {
+                button.textContent = "📍";
+                input.placeholder = "Search for a place...";
+
+                selectedStopId = null;
+                document.getElementById("selectedStopRow").hidden = true;
+                document.getElementById("arrivals").innerHTML = "";
+
+                renderStopMarkers();
+            }
+
+            input.value = "";
+            document.getElementById("result").innerHTML = "";
+        }
+
+        function searchStop() {
+            if (searchMode === "bus") {
+                searchBusStops();
+            } else {
+                searchPlaces();
+            }
+        }
+
+        function searchBusStops() {
+            const search = document.getElementById("stopInput")
+                .value.trim().toLowerCase();
+
+            const results = stops.filter(stop =>
+                stop.name.toLowerCase().includes(search)
+            );
+
+            const resultDiv = document.getElementById("result");
+            resultDiv.innerHTML = "";
+
+            if (results.length === 0) {
+                resultDiv.textContent = "No stops found.";
+                return;
+            }
+
+            results.forEach(stop => {
+                const button = document.createElement("button");
+                button.textContent = capitalized(stop.name);
+
+                button.addEventListener("click", () => {
+                    selectStop(stop);
+                });
+
+                resultDiv.appendChild(button);
+            });
+        }
+
+        async function searchPlaces() {
+            const query = document.getElementById("stopInput")
+                .value.trim();
+
+            const resultDiv = document.getElementById("result");
+            resultDiv.innerHTML = "";
+
+            if (!query) return;
+
+            resultDiv.textContent = "Searching places...";
+
+            try {
+                const url = new URL(
+                    "https://nominatim.openstreetmap.org/search"
+                );
+
+                url.search = new URLSearchParams({
+                    q: query,
+                    format: "jsonv2",
+                    limit: "40",
+                    addressdetails: "1",
+                    namedetails: "1",
+                    viewbox: "-98.15,30.65,-97.20,30.05",
+                    bounded: "1"
+                });
+
+                const response = await fetch(url);
+
+                if (!response.ok) {
+                    throw new Error("Place search failed.");
                 }
 
-                function searchStop() {
-                    const search = document.getElementById("stopInput").value.toLowerCase();
+                const places = await response.json();
+                resultDiv.innerHTML = "";
 
-                    const results = stops.filter(stop =>
-                        stop.name.toLowerCase().includes(search)
-                    );
+                if (places.length === 0) {
+                    resultDiv.textContent =
+                        "No places found in the Austin area.";
+                    return;
+                }
 
-                    const resultDiv = document.getElementById("result");
-                    resultDiv.innerHTML = "";
+                placeMarkers.forEach(marker => map.removeLayer(marker));
+                placeMarkers = [];
 
-                    if (results.length === 0) {
-                        resultDiv.textContent = "No stops found.";
+                const seenAddresses = new Set();
+
+                places.forEach(place => {
+                    const address = place.address || {};
+
+                    const streetAddress = [
+                        address.house_number,
+                        address.road
+                    ].filter(Boolean).join(" ").toLowerCase();
+
+                    if (
+                        streetAddress &&
+                        seenAddresses.has(streetAddress)
+                    ) {
                         return;
                     }
 
-                    results.forEach(stop => {
-                        const button = document.createElement("button");
+                    if (streetAddress) {
+                        seenAddresses.add(streetAddress);
+                    }
 
-                        button.textContent = capitalized(stop.name)
+                    const name = place.name ||
+                        place.display_name.split(",")[0];
 
-                        button.addEventListener("click", () => {
-                            selectedStopId = stop.id;
+                    const street = [
+                        address.house_number,
+                        address.road
+                    ].filter(Boolean).join(" ");
 
-                            renderStopMarkers();
+                    const shortName = street
+                        ? `${name}, ${street}`
+                        : name;
 
-                            map.setView([stop.lat, stop.lon], Math.max(map.getZoom(), 16));
+                    const button = document.createElement("button");
+                    button.textContent = capitalized(shortName);
 
-                            const marker = stopMarkers[stop.id];
-                            if (marker) marker.openPopup();
+                    button.addEventListener("click", () => {
+                        selectPlace(place, shortName);
+                    });
 
-                            console.log("Clicked stop ID", stop.id);
+                    resultDiv.appendChild(button);
 
-                            const formattedStopName = capitalized(stop.name)
+                    const marker = L.marker([
+                        Number(place.lat),
+                        Number(place.lon)
+                    ]).addTo(map);
 
-                            resultDiv.textContent = "Selected stop: " + formattedStopName + " (ID: " + stop.id + ")";
+                    marker.bindTooltip(capitalized(shortName));
 
-                            loadArrivals(stop.id);
-                        });
+                    marker.on("click", () => {
+                        selectPlace(place, shortName);
+                    });
 
-                        resultDiv.appendChild(button);
+                    placeMarkers.push(marker);
+                });
+
+                if (placeMarkers.length > 0) {
+                    const bounds = L.featureGroup(placeMarkers).getBounds();
+
+                    map.fitBounds(bounds, {
+                        padding: [40, 40],
+                        maxZoom: 15
                     });
                 }
-                loadStops();
-                loadRoutes();
+            } catch (error) {
+                console.error("Place search error:", error);
+                resultDiv.textContent =
+                    "Couldn't search for places. Please try again.";
+            }
+        }
 
-                async function loadArrivals(stopId) {
-                    try {
-                        const response = await fetch("/arrivals/" + stopId);
+        function selectPlace(place, shortName) {
+            const lat = Number(place.lat);
+            const lon = Number(place.lon);
+            const displayName = capitalized(shortName);
 
-                        if (!response.ok) {
-                            throw new Error("HTTP error: " + response.status);
-                        }
+            selectedStopId = null;
+            selectedPlace = { lat, lon, name: shortName };
 
-                        const arrivals = await response.json();
+            map.setView([lat, lon], 16);
 
-                        const arrivalDiv = document.getElementById("arrivals");
-                        arrivalDiv.innerHTML = "";
+            L.popup()
+                .setLatLng([lat, lon])
+                .setContent(displayName)
+                .openOn(map);
 
-                        if (arrivals.length === 0) {
-                            arrivalDiv.textContent = "No upcoming arrivals found.";
-                            return;
-                        }
+            document.getElementById("stopInput").value = displayName;
+            document.getElementById("result").innerHTML = "";
 
-                        arrivals.forEach(arrival => {
-                            const p = document.createElement("p");
-                            p.style.cursor = "pointer";
-                            p.title = "Click to view other stops on this trip";
+            document.getElementById("selectedStopText").textContent =
+                "Selected place: " + displayName;
 
-                            p.addEventListener("click", () => {
-                                showTripDetails();
-                                loadTripStops(arrival.tripId, arrival.headsign);
-                            });
-                            const minutesLeft = Math.floor((arrival.arrivalTimestamp * 1000 - Date.now()) / 60000);
+            document.getElementById("selectedStopRow").hidden = false;
+            updateFavoriteSelectionButton();
+        }
 
-                            let displayTime;
+        async function loadArrivals(stopId) {
+            try {
+                const response = await fetch(
+                    "/arrivals/" + encodeURIComponent(stopId)
+                );
 
-                            if (minutesLeft < 1) {
-                                displayTime = "Arriving now";
-                            } else if (minutesLeft < 60) {
-                                displayTime = minutesLeft + " min";
-                            } else {
-                                displayTime = arrival.arrivalTime;
-                            }
-
-                            const parts = arrival.headsign.split(" ");
-                            const routeNumber = parts[0];
-                            const destination = parts.slice(1).join(" ");
-
-                            const route = Object.values(routes).find(r => r.name === routeNumber);
-
-                            if (route) {
-                                const badge = document.createElement("span");
-                                badge.textContent = routeNumber;
-                                badge.style.backgroundColor = route.color;
-                                badge.style.color = route.textColor;
-                                badge.style.padding = "3px 7px";
-                                badge.style.borderRadius = "5px";
-                                badge.style.fontWeight = "bold";
-
-                                p.appendChild(badge);
-                            } else {
-                                p.textContent = routeNumber;
-                            }
-
-                            p.appendChild(document.createTextNode(" " + capitalized(destination) + " — " + displayTime));
-
-                            if (arrival.delayMinutes !== null) {
-                                let punctuality;
-
-                                if (arrival.delayMinutes > 1) {
-                                    punctuality = `${arrival.delayMinutes} mins late`;
-                                } else if (arrival.delayMinutes < -1) {
-                                    punctuality = `${Math.abs(arrival.delayMinutes)} mins early`;
-                                } else {
-                                    punctuality = "On time";
-                                }
-
-                                p.appendChild(document.createTextNode(` (${punctuality})`));
-                            }
-                            arrivalDiv.appendChild(p);
-                        });
-                    }
-                    catch(error) {
-                    console.error("Could not load arrivals:", error);
-                    }
-                }
-                function showTripDetails() {
-                    document.getElementById("result").hidden = true;
-                    document.getElementById("arrivals").hidden = true;
-                    document.getElementById("tripDetails").hidden = false;
+                if (!response.ok) {
+                    throw new Error("HTTP error: " + response.status);
                 }
 
-                function showArrivals() {
-                    document.getElementById("result").hidden = false;
-                    document.getElementById("arrivals").hidden = false;
-                    document.getElementById("tripDetails").hidden = true;
+                const arrivals = await response.json();
+                const arrivalDiv = document.getElementById("arrivals");
+
+                arrivalDiv.innerHTML = "";
+
+                if (arrivals.length === 0) {
+                    arrivalDiv.textContent =
+                        "No upcoming departures found.";
+                    return;
                 }
-                async function loadTripStops(tripId, headsign) {
-                    document.getElementById("tripHeading").textContent = headsign;
-                    const response = await fetch(
-                        `/trip-stops/${encodeURIComponent(tripId)}`
+
+                arrivals.forEach(arrival => {
+                    const p = document.createElement("p");
+
+                    p.style.cursor = "pointer";
+                    p.title = "Click to view other stops on this trip";
+
+                    p.addEventListener("click", () => {
+                        showTripDetails();
+                        loadTripStops(arrival.tripId, arrival.headsign);
+                    });
+
+                    const minutesLeft = Math.floor(
+                        (arrival.departureTimestamp * 1000 - Date.now()) /
+                        60000
                     );
 
-                    const stops = await response.json();
-                    console.log("Stops received:", stops);
+                    let displayTime;
 
-                    const tripTimeline = document.getElementById("tripTimeline");
-                    tripTimeline.replaceChildren();
+                    if (minutesLeft < 1) {
+                        displayTime = "Departing now";
+                    } else if (minutesLeft < 60) {
+                        displayTime = minutesLeft + " min";
+                    } else {
+                        displayTime = arrival.departureTime;
+                    }
 
-                    const currentIndex = stops.findIndex(
-                        stop => stop.stopId === selectedStopId
-                    );
-
-                    const heading = document.getElementById("tripHeading");
-                    heading.replaceChildren();
-
-                    const parts = headsign.split(" ");
+                    const parts = arrival.headsign.split(" ");
                     const routeNumber = parts[0];
                     const destination = parts.slice(1).join(" ");
 
-                    const route = Object.values(routes).find(
-                        r => r.name === routeNumber
-                    );
+                    const route = routes[arrival.routeId];
 
                     if (route) {
                         const badge = document.createElement("span");
-                        badge.textContent = routeNumber;
+
+                        badge.textContent = route.name || routeNumber;
                         badge.style.backgroundColor = route.color;
                         badge.style.color = route.textColor;
                         badge.style.padding = "3px 7px";
                         badge.style.borderRadius = "5px";
                         badge.style.fontWeight = "bold";
-                        heading.appendChild(badge);
+
+                        p.appendChild(badge);
+                    } else {
+                        p.appendChild(
+                            document.createTextNode(routeNumber)
+                        );
                     }
 
-                    heading.appendChild(
-                        document.createTextNode(" " + destination)
-                    );
+                    p.appendChild(document.createTextNode(
+                        " " + capitalized(destination) + " — " + displayTime
+                    ));
 
-                    const routeColor = route?.color || "#777777";
+                    if (arrival.delayMinutes !== null) {
+                        let punctuality;
 
-                    const previousStops = currentIndex >= 0
-                        ? stops.slice(0, currentIndex)
-                        : [];
+                        if (arrival.delayMinutes > 1) {
+                            punctuality =
+                                `${arrival.delayMinutes} mins late`;
+                        } else if (arrival.delayMinutes < -1) {
+                            punctuality =
+                                `${Math.abs(arrival.delayMinutes)} mins early`;
+                        } else {
+                            punctuality = "On time";
+                        }
 
-                    if (previousStops.length > 0) {
-                        const details = document.createElement("details");
-
-                        const summary = document.createElement("summary");
-                        summary.textContent = `${previousStops.length} previous stops`;
-                        summary.style.cursor = "pointer";
-                        summary.style.marginBottom = "10px";
-
-                        details.appendChild(summary);
-
-                        const previousTimeline = document.createElement("div");
-                        previousTimeline.style.marginLeft = "0px";
-
-                        previousStops.forEach((stop, index) => {
-                            const row = document.createElement("div");
-                            row.style.display = "flex";
-                            row.style.alignItems = "center";
-                            row.style.gap = "12px";
-                            row.style.minHeight = "40px";
-
-                            const marker = document.createElement("div");
-                            marker.style.width = "24px";
-                            marker.style.flexShrink = "0";
-                            marker.style.position = "relative";
-                            marker.style.alignSelf = "stretch";
-
-                            const line = document.createElement("div");
-                            line.style.position = "absolute";
-                            line.style.left = "50%";
-                            line.style.top = index === 0 ? "50%" : "0";
-                            line.style.bottom = index === previousStops.length - 1 ? "-55px" : "0";
-                            line.style.width = "5px";
-                            line.style.transform = "translateX(-50%)";
-                            line.style.backgroundColor = "#999999";
-
-                            marker.style.position = "relative";
-                            marker.appendChild(line);
-
-                            const dot = document.createElement("div");
-                            dot.style.position = "absolute";
-                            dot.style.left = "50%";
-                            dot.style.top = "50%";
-                            dot.style.transform = "translate(-50%, -50%)";
-                            dot.style.width = "12px";
-                            dot.style.height = "12px";
-                            dot.style.borderRadius = "50%";
-                            dot.style.backgroundColor = "#999999";
-
-                            marker.appendChild(dot);
-
-                            const name = document.createElement("span");
-                            name.textContent = capitalized(stop.stopName);
-                            name.style.color = "#888888";
-
-                            row.appendChild(marker);
-                            row.appendChild(name);
-                            previousTimeline.appendChild(row);
-                        });
-
-                        details.appendChild(previousTimeline);
-
-                        tripTimeline.appendChild(details);
+                        p.appendChild(
+                            document.createTextNode(` (${punctuality})`)
+                        );
                     }
 
-                    const visibleStops = currentIndex >= 0
-                        ? stops.slice(currentIndex)
-                        : stops;
+                    arrivalDiv.appendChild(p);
+                });
+            } catch (error) {
+                console.error("Could not load departures:", error);
+            }
+        }
 
-                    visibleStops.forEach((stop, visibleIndex) => {
-                        const index = visibleIndex + (currentIndex >= 0 ? currentIndex : 0);
-                        const row = document.createElement("div");
-                        row.style.display = "flex";
-                        row.style.gap = "12px";
-                        row.style.minHeight = "55px";
-                        row.style.alignItems = "stretch";
+        function clearSelectedStop() {
+            selectedStopId = null;
+            selectedPlace = null;
 
-                        // Timeline marker column
-                        const markerColumn = document.createElement("div");
-                        markerColumn.style.width = "24px";
-                        markerColumn.style.flexShrink = "0";
-                        markerColumn.style.position = "relative";
+            document.getElementById("stopInput").value = "";
+            document.getElementById("selectedStopRow").hidden = true;
+            document.getElementById("selectedStopText").textContent = "";
+            document.getElementById("arrivals").innerHTML = "";
+            document.getElementById("result").innerHTML = "";
 
-                        // Line above the circle
-                        if (index > 0) {
-                            const topLine = document.createElement("div");
-                            topLine.style.position = "absolute";
-                            topLine.style.left = "50%";
-                            topLine.style.top = "0";
-                            topLine.style.bottom = "calc(100% - 18px)";
-                            topLine.style.width = "5px";
-                            topLine.style.transform = "translateX(-50%)";
-                            topLine.style.backgroundColor =
-                                index <= currentIndex ? "#999999" : routeColor;
+            placeMarkers.forEach(marker => map.removeLayer(marker));
+            placeMarkers = [];
 
-                            markerColumn.appendChild(topLine);
+            map.closePopup();
+            renderStopMarkers();
+        }
+
+        function showTripDetails() {
+            document.getElementById("bottomPanel").hidden = true;
+            document.getElementById("tripDetails").hidden = false;
+        }
+
+        function showArrivals() {
+            document.getElementById("bottomPanel").hidden = false;
+            document.getElementById("tripDetails").hidden = true;
+        }
+
+        function createBusIcon(color) {
+            const busIcon = document.createElementNS(
+                "http://www.w3.org/2000/svg",
+                "svg"
+            );
+
+            busIcon.setAttribute("viewBox", "0 0 32 32");
+            busIcon.setAttribute("width", "26");
+            busIcon.setAttribute("height", "26");
+            busIcon.setAttribute("fill", "none");
+            busIcon.setAttribute("stroke", color);
+            busIcon.setAttribute("stroke-width", "2");
+            busIcon.setAttribute("stroke-linecap", "round");
+            busIcon.setAttribute("stroke-linejoin", "round");
+
+            busIcon.innerHTML = `
+                <path d="M7 25V9C7 5 9 3 16 3S25 5 25 9V25"/>
+                <path d="M8 12H24V20H8Z"/>
+                <path d="M11 7H21"/>
+                <path d="M7 23H25"/>
+                <path d="M10 25V28M22 25V28"/>
+                <path d="M7 21H10M22 21H25"/>
+                <circle cx="10" cy="23" r="1" fill="${color}"/>
+                <circle cx="22" cy="23" r="1" fill="${color}"/>
+            `;
+
+            return busIcon;
+        }
+
+        async function loadTripStops(tripId, headsign) {
+            document.getElementById("tripHeading").textContent = headsign;
+
+            const response = await fetch(
+                `/trip-stops/${encodeURIComponent(tripId)}`
+            );
+
+            if (!response.ok) {
+                document.getElementById("tripTimeline").textContent =
+                    "Couldn't load trip details.";
+                return;
+            }
+
+            const stopsOnTrip = await response.json();
+            const tripTimeline = document.getElementById("tripTimeline");
+
+            tripTimeline.replaceChildren();
+
+            const currentIndex = stopsOnTrip.findIndex(
+                stop => stop.stopId === selectedStopId
+            );
+
+            const heading = document.getElementById("tripHeading");
+            heading.replaceChildren();
+
+            const parts = headsign.split(" ");
+            const routeNumber = parts[0];
+            const destination = parts.slice(1).join(" ");
+
+            const route = Object.values(routes).find(
+                item => item.name === routeNumber
+            );
+
+            if (route) {
+                const badge = document.createElement("span");
+
+                badge.textContent = routeNumber;
+                badge.style.backgroundColor = route.color;
+                badge.style.color = route.textColor;
+                badge.style.padding = "3px 7px";
+                badge.style.borderRadius = "5px";
+                badge.style.fontWeight = "bold";
+
+                heading.appendChild(badge);
+            }
+
+            heading.appendChild(
+                document.createTextNode(" " + destination)
+            );
+
+            const routeColor = route?.color || "#777777";
+
+            // Previous stops remain collapsed by default.
+            const previousStops = currentIndex >= 0
+                ? stopsOnTrip.slice(0, currentIndex)
+                : [];
+
+            if (previousStops.length > 0) {
+                const details = document.createElement("details");
+                const summary = document.createElement("summary");
+
+                summary.textContent =
+                    `${previousStops.length} previous stops`;
+                summary.style.cursor = "pointer";
+                summary.style.marginBottom = "10px";
+
+                details.appendChild(summary);
+
+                const previousTimeline = document.createElement("div");
+
+                previousStops.forEach((stop, index) => {
+                    const row = document.createElement("div");
+
+                    row.style.display = "flex";
+                    row.style.alignItems = "stretch";
+                    row.style.gap = "12px";
+                    row.style.minHeight = "55px";
+
+                    const marker = document.createElement("div");
+
+                    marker.style.width = "24px";
+                    marker.style.height = "55px";
+                    marker.style.flexShrink = "0";
+                    marker.style.position = "relative";
+
+                    // Grey line above each previous stop, except the first.
+                    if (index > 0) {
+                        const topLine = document.createElement("div");
+
+                        topLine.style.position = "absolute";
+                        topLine.style.left = "50%";
+                        topLine.style.top = "0";
+                        topLine.style.bottom = "37px";
+                        topLine.style.width = "5px";
+                        topLine.style.transform = "translateX(-50%)";
+                        topLine.style.backgroundColor = "#999999";
+
+                        marker.appendChild(topLine);
+                    }
+
+                    // Grey line below each previous stop.
+                    const bottomLine = document.createElement("div");
+
+                    bottomLine.style.position = "absolute";
+                    bottomLine.style.left = "50%";
+                    bottomLine.style.top = "18px";
+                    bottomLine.style.bottom = "0";
+                    bottomLine.style.width = "5px";
+                    bottomLine.style.transform = "translateX(-50%)";
+                    bottomLine.style.backgroundColor = "#999999";
+
+                    marker.appendChild(bottomLine);
+
+                    const dot = document.createElement("div");
+
+                    dot.style.position = "absolute";
+                    dot.style.left = "50%";
+                    dot.style.top = "18px";
+                    dot.style.transform = "translate(-50%, -50%)";
+                    dot.style.width = "12px";
+                    dot.style.height = "12px";
+                    dot.style.borderRadius = "50%";
+                    dot.style.backgroundColor = "#999999";
+                    dot.style.zIndex = "1";
+
+                    marker.appendChild(dot);
+
+                    if (stop.isMostRecentlyPassed) {
+                        const busIcon = createBusIcon("#666666");
+
+                        busIcon.style.position = "absolute";
+                        busIcon.style.left = "50%";
+                        busIcon.style.top = "18px";
+                        busIcon.style.transform = "translate(-50%, -50%)";
+                        busIcon.style.zIndex = "2";
+
+                        marker.appendChild(busIcon);
+                    }
+
+                    const info = document.createElement("div");
+
+                    const name = document.createElement("div");
+                    name.textContent = capitalized(stop.stopName);
+                    name.style.color = "#888888";
+
+                    const time = document.createElement("div");
+                    time.style.color = "#999999";
+                    time.style.fontSize = "13px";
+
+                    if (stop.predictedDepartureTime) {
+                        time.textContent = stop.predictedDepartureTime;
+                    } else {
+                        const scheduledTime = stop.departureTime || stop.arrivalTime;
+
+                        if (scheduledTime) {
+                            const [hours, minutes] = scheduledTime
+                                .split(":")
+                                .map(Number);
+
+                            if (
+                                Number.isFinite(hours) &&
+                                Number.isFinite(minutes)
+                            ) {
+                                const date = new Date();
+                                date.setHours(hours % 24, minutes, 0, 0);
+
+                                time.textContent = date.toLocaleTimeString("en-US", {
+                                    hour: "numeric",
+                                    minute: "2-digit"
+                                });
+                            } else {
+                                time.textContent = "Time unavailable";
+                            }
+                        }
+                    }
+
+                    info.appendChild(name);
+                    info.appendChild(time);
+
+                    if (
+                        stop.predictedDepartureTime &&
+                        stop.delayMinutes !== null
+                    ) {
+                        const punctuality = document.createElement("small");
+
+                        if (stop.delayMinutes > 1) {
+                            punctuality.textContent =
+                                `${stop.delayMinutes} mins late`;
+                        } else if (stop.delayMinutes < -1) {
+                            punctuality.textContent =
+                                `${Math.abs(stop.delayMinutes)} mins early`;
+                        } else {
+                            punctuality.textContent = "On time";
                         }
 
-                        // Line below the circle
-                        if (index < stops.length - 1) {
-                            const bottomLine = document.createElement("div");
-                            bottomLine.style.position = "absolute";
-                            bottomLine.style.left = "50%";
-                            bottomLine.style.top = "18px";
-                            bottomLine.style.bottom = "0";
-                            bottomLine.style.width = "5px";
-                            bottomLine.style.transform = "translateX(-50%)";
-                            bottomLine.style.backgroundColor =
-                                index < currentIndex ? "#999999" : routeColor;
+                        punctuality.style.display = "block";
+                        punctuality.style.color = "#999999";
 
-                            markerColumn.appendChild(bottomLine);
-                        }
+                        info.appendChild(punctuality);
+                    }
 
-                        // Stop circle
-                        const circle = document.createElement("div");
-                        const isSelected = index === currentIndex;
+                    row.appendChild(marker);
+                    row.appendChild(info);
+                    previousTimeline.appendChild(row);
+                });
 
-                        circle.style.position = "absolute";
-                        circle.style.left = "50%";
-                        circle.style.top = "18px";
-                        circle.style.transform = "translate(-50%, -50%)";
-                        circle.style.width = isSelected ? "16px" : "14px";
-                        circle.style.height = isSelected ? "16px" : "14px";
-                        circle.style.borderRadius = "50%";
-                        circle.style.backgroundColor =
-                            index < currentIndex ? "#999999" : routeColor;
+                details.appendChild(previousTimeline);
+                tripTimeline.appendChild(details);
+                // Remove the gap between the collapsed previous-stop section
+                // and the selected stop's timeline.
+                details.style.paddingBottom = "0";
+                details.style.marginBottom = "0";
 
-                        if (isSelected) {
-                            circle.style.border = "3px solid white";
-                            circle.style.outline = "2px solid " + routeColor;
-                        }
+                summary.style.marginBottom = "0";
+            }
 
-                        markerColumn.appendChild(circle);
-                        row.appendChild(markerColumn);
+            const visibleStops = currentIndex >= 0
+                ? stopsOnTrip.slice(currentIndex)
+                : stopsOnTrip;
 
-                        // Stop information
-                        const info = document.createElement("div");
+            visibleStops.forEach((stop, visibleIndex) => {
+                const index = visibleIndex +
+                    (currentIndex >= 0 ? currentIndex : 0);
 
-                        const name = document.createElement("div");
-                        name.textContent = capitalized(stop.stopName)
+                const isSelected = index === currentIndex;
+                const row = document.createElement("div");
 
-                        name.style.fontWeight = isSelected ? "bold" : "normal";
+                row.style.display = "flex";
+                row.style.gap = "12px";
+                row.style.minHeight = "55px";
+                row.style.alignItems = "stretch";
 
-                        const time = document.createElement("div");
+                const markerColumn = document.createElement("div");
 
-                        time.textContent = stop.predictedArrivalTime || (() => {
-                            const [hours, minutes] = stop.arrivalTime.split(":").map(Number);
-                            const scheduledDate = new Date();
-                            scheduledDate.setHours(0, 0, 0, 0);
-                            scheduledDate.setMinutes(hours * 60 + minutes);
+                markerColumn.style.width = "24px";
+                markerColumn.style.flexShrink = "0";
+                markerColumn.style.position = "relative";
 
-                            return scheduledDate.toLocaleTimeString("en-US", {
+                if (index > 0) {
+                    const topLine = document.createElement("div");
+
+                    topLine.style.position = "absolute";
+                    topLine.style.left = "50%";
+                    topLine.style.top = "0";
+                    topLine.style.bottom = "calc(100% - 18px)";
+                    topLine.style.width = "5px";
+                    topLine.style.transform = "translateX(-50%)";
+                    topLine.style.backgroundColor =
+                        index <= currentIndex ? "#999999" : routeColor;
+
+                    markerColumn.appendChild(topLine);
+                }
+
+                if (index < stopsOnTrip.length - 1) {
+                    const bottomLine = document.createElement("div");
+
+                    bottomLine.style.position = "absolute";
+                    bottomLine.style.left = "50%";
+                    bottomLine.style.top = "18px";
+                    bottomLine.style.bottom = "0";
+                    bottomLine.style.width = "5px";
+                    bottomLine.style.transform = "translateX(-50%)";
+                    bottomLine.style.backgroundColor =
+                        index < currentIndex ? "#999999" : routeColor;
+
+                    markerColumn.appendChild(bottomLine);
+                }
+
+                const circle = document.createElement("div");
+
+                circle.style.position = "absolute";
+                circle.style.left = "50%";
+                circle.style.top = "18px";
+                circle.style.transform = "translate(-50%, -50%)";
+                circle.style.width = isSelected ? "16px" : "14px";
+                circle.style.height = isSelected ? "16px" : "14px";
+                circle.style.borderRadius = "50%";
+                circle.style.backgroundColor =
+                    index < currentIndex ? "#999999" : routeColor;
+
+                if (isSelected) {
+                    circle.style.border = "3px solid white";
+                    circle.style.outline = "2px solid " + routeColor;
+                }
+
+                markerColumn.appendChild(circle);
+
+                if (stop.isMostRecentlyPassed) {
+                    const busIcon = createBusIcon(routeColor);
+
+                    busIcon.style.position = "absolute";
+                    busIcon.style.left = "50%";
+                    busIcon.style.top = "18px";
+                    busIcon.style.transform = "translate(-50%, -50%)";
+                    busIcon.style.zIndex = "2";
+
+                    markerColumn.appendChild(busIcon);
+                }
+
+                row.appendChild(markerColumn);
+
+                const info = document.createElement("div");
+                const name = document.createElement("div");
+
+                name.textContent = capitalized(stop.stopName);
+                name.style.fontWeight = isSelected ? "bold" : "normal";
+
+                const time = document.createElement("div");
+
+                const displayTime =
+                    stop.predictedDepartureTime ||
+                    stop.departureTime ||
+                    stop.arrivalTime;
+
+                if (displayTime) {
+                    if (stop.predictedDepartureTime) {
+                        time.textContent = stop.predictedDepartureTime;
+                    } else {
+                        const [hours, minutes] = displayTime
+                            .split(":")
+                            .map(Number);
+
+                        if (Number.isFinite(hours) && Number.isFinite(minutes)) {
+                            const date = new Date();
+                            date.setHours(hours % 24, minutes, 0, 0);
+
+                            time.textContent = date.toLocaleTimeString("en-US", {
                                 hour: "numeric",
                                 minute: "2-digit"
                             });
-                        })();
-
-                        time.style.color = "#777777";
-
-                        if (stop.predictedArrivalTime && stop.delayMinutes !== null) {
-                            const punctuality = document.createElement("small");
-
-                            if (stop.delayMinutes > 1) {
-                                punctuality.textContent = `${stop.delayMinutes} mins late`;
-                            } else if (stop.delayMinutes < -1) {
-                                punctuality.textContent = `${Math.abs(stop.delayMinutes)} mins early`;
-                            } else {
-                                punctuality.textContent = "On time";
-                            }
-
-                            punctuality.style.display = "block";
-                            punctuality.style.color = "#777777";
-
-                            info.appendChild(punctuality);
+                        } else {
+                            time.textContent = "Time unavailable";
                         }
-
-                        info.appendChild(name);
-                        info.appendChild(time);
-
-                        if (isSelected) {
-                            const label = document.createElement("small");
-                            label.textContent = "Selected stop";
-                            label.style.color = routeColor;
-                            info.appendChild(label);
-                        }
-
-                        row.appendChild(info);
-                        tripTimeline.appendChild(row);
-                    });
+                    }
                 }
-            setInterval(() => {
-                if (selectedStopId !== null) {
-                    loadArrivals(selectedStopId);
+
+                time.style.color = "#777777";
+
+                info.appendChild(name);
+                info.appendChild(time);
+
+                if (
+                    stop.predictedDepartureTime &&
+                    stop.delayMinutes !== null
+                ) {
+                    const punctuality = document.createElement("small");
+
+                    if (stop.delayMinutes > 1) {
+                        punctuality.textContent =
+                            `${stop.delayMinutes} mins late`;
+                    } else if (stop.delayMinutes < -1) {
+                        punctuality.textContent =
+                            `${Math.abs(stop.delayMinutes)} mins early`;
+                    } else {
+                        punctuality.textContent = "On time";
+                    }
+
+                    punctuality.style.display = "block";
+                    punctuality.style.color = "#777777";
+
+                    info.appendChild(punctuality);
                 }
-            }, 30000);
-            </script>
-            <div id="result"></div>
-            <div id="arrivals"></div>
-            <div id="tripDetails" hidden>
-                <button onclick="showArrivals()">← Back to arrivals</button>
-                <h2 id="tripHeading">Trip details</h2>
-                <div id="tripTimeline"></div>
-            </div>
-    </body>
+
+                if (isSelected) {
+                    const label = document.createElement("small");
+
+                    label.textContent = "Selected stop";
+                    label.style.color = routeColor;
+
+                    info.appendChild(label);
+                }
+
+                row.appendChild(info);
+                tripTimeline.appendChild(row);
+            });
+        }
+
+        // Toggle the selected place or bus stop as a favorite.
+        document.getElementById("favoriteSelectionButton").addEventListener(
+            "click",
+            toggleSelectedFavorite
+        );
+
+        // Search when the user submits the search field.
+        document.getElementById("searchForm").addEventListener(
+            "submit",
+            event => {
+                event.preventDefault();
+                searchStop();
+            }
+        );
+
+        // Load the static data.
+        loadStops().catch(error => {
+            console.error("Could not load stops:", error);
+        });
+
+        loadRoutes().catch(error => {
+            console.error("Could not load routes:", error);
+        });
+
+        // Refresh arrivals while a stop is selected.
+        setInterval(() => {
+            if (selectedStopId !== null) {
+                loadArrivals(selectedStopId);
+            }
+        }, 30000);
+    </script>
+</body>
 </html>
